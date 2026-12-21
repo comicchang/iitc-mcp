@@ -94,7 +94,7 @@ const BRIDGE_CAPABILITIES = [
 
 export class BridgeTransport {
   private static readonly DEFAULT_ORIGIN = `http://127.0.0.1:${DEFAULT_PORT}`;
-  private static readonly DEFAULT_PLUGIN_VERSION = "1.2.0";
+  private static readonly DEFAULT_PLUGIN_VERSION = "1.2.1";
 
   private origin: string;
   private pluginVersion: string;
