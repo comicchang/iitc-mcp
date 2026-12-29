@@ -137,8 +137,8 @@ export class PageAdapter {
     const w = window as unknown as WindowWithIITC;
     switch (command.method) {
       case "map.get_state": return this.getMapState(w);
-      case "map.set_view": return this.setMapView(w, command.params as { lat: number; lng: number; zoom?: number });
-      case "map.fit_bounds": return this.fitMapBounds(w, command.params as { south: number; west: number; north: number; east: number });
+      case "map.set_view": return this.setMapView(w, command.params as { lat: number; lng: number; zoom?: number; waitForData?: boolean });
+      case "map.fit_bounds": return this.fitMapBounds(w, command.params as { south: number; west: number; north: number; east: number; waitForData?: boolean });
       case "map.search_region": return this.searchRegion(w, command.params as { term: string });
       case "self.get_info": return this.getSelfInfo(w);
       case "tracker.list_players": return this.listPlayers(w);
@@ -164,18 +164,22 @@ export class PageAdapter {
     const map = w.map;
     const center = map.getCenter();
     const zoom = map.getZoom();
+    const active = w.mapDataRequest?.activeRequestCount ?? 0;
     return {
       center: { lat: center.lat, lng: center.lng },
       zoom,
       bounds: extractBounds(map.getBounds()),
       selectedPortalGuid: w.selectedPortal ?? null,
-      dataStatus: { short: "ok" },
+      dataStatus: { short: active > 0 ? "loading" : "ok" },
     };
   }
 
   // ─── map.set_view ──────────────────────────────────────
 
-  private setMapView(w: WindowWithIITC, input: { lat: number; lng: number; zoom?: number }): Promise<MapState> {
+  private async setMapView(
+    w: WindowWithIITC,
+    input: { lat: number; lng: number; zoom?: number; waitForData?: boolean },
+  ): Promise<MapState> {
     const map = w.map;
     const targetZoom = input.zoom ?? map.getZoom();
     if (targetZoom < map.getMinZoom() || targetZoom > map.getMaxZoom()) {
@@ -184,9 +188,9 @@ export class PageAdapter {
     const current = map.getCenter();
     const currentZoom = map.getZoom();
     if (current.lat === input.lat && current.lng === input.lng && currentZoom === targetZoom) {
-      return Promise.resolve(this.getMapState(w));
+      return input.waitForData ? this.waitForMapData(w) : this.getMapState(w);
     }
-    return this.waitForMoveEnd(w, () => {
+    const state = await this.waitForMoveEnd(w, () => {
       map.setView([input.lat, input.lng], targetZoom);
     }).catch((err: unknown) => {
       if (isBridgeError(err) && err.code === "TIMEOUT") {
@@ -194,16 +198,20 @@ export class PageAdapter {
       }
       throw err;
     });
+    return input.waitForData ? this.waitForMapData(w) : state;
   }
 
   // ─── map.fit_bounds ────────────────────────────────────
 
-  private fitMapBounds(w: WindowWithIITC, input: { south: number; west: number; north: number; east: number }): Promise<MapState> {
+  private async fitMapBounds(
+    w: WindowWithIITC,
+    input: { south: number; west: number; north: number; east: number; waitForData?: boolean },
+  ): Promise<MapState> {
     const map = w.map;
     if (input.west > input.east) {
       throw makeError("INVALID_ARGUMENT", "west must be <= east");
     }
-    return this.waitForMoveEnd(w, () => {
+    const state = await this.waitForMoveEnd(w, () => {
       map.fitBounds([[input.south, input.west], [input.north, input.east]]);
     }).catch((err: unknown) => {
       if (isBridgeError(err) && err.code === "TIMEOUT") {
@@ -211,6 +219,7 @@ export class PageAdapter {
       }
       throw err;
     });
+    return input.waitForData ? this.waitForMapData(w) : state;
   }
 
   // ─── map.search_region ────────────────────────────────
@@ -221,11 +230,22 @@ export class PageAdapter {
 
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(term)}&format=json&limit=1`;
     let data: Array<{ display_name?: string; boundingbox?: string[] }> = [];
+    const controller = new AbortController();
+    const NOMINATIM_TIMEOUT_MS = 8_000;
+    const fetchTimer = setTimeout(() => controller.abort(), NOMINATIM_TIMEOUT_MS);
     try {
-      const response = await fetch(url, { headers: { "User-Agent": "iitc-mcp/1.2" } });
+      const response = await fetch(url, {
+        headers: { "User-Agent": "iitc-mcp/1.2" },
+        signal: controller.signal,
+      });
       data = await response.json() as Array<{ display_name?: string; boundingbox?: string[] }>;
     } catch {
-      throw makeError("UPSTREAM_ERROR", "Nominatim geocoding unreachable");
+      if (controller.signal.aborted) {
+        throw makeError("UPSTREAM_ERROR", `Nominatim geocoding timed out after ${NOMINATIM_TIMEOUT_MS / 1000}s`, true);
+      }
+      throw makeError("UPSTREAM_ERROR", "Nominatim geocoding unreachable", true);
+    } finally {
+      clearTimeout(fetchTimer);
     }
 
     if (!data.length || !data[0].boundingbox || data[0].boundingbox.length < 4) {
@@ -253,19 +273,47 @@ export class PageAdapter {
     return { ...waitResult, regionName };
   }
 
-  /** 轮询等待地图数据加载完成，返回当前 MapState */
+  /** 等待地图数据加载完成，返回当前 MapState */
   private waitForMapData(w: WindowWithIITC): Promise<MapState> {
+    if (!w.mapDataRequest) {
+      return Promise.resolve(this.getMapState(w));
+    }
+
     const { promise, resolve } = Promise.withResolvers<MapState>();
     const started = Date.now();
     const MAX_WAIT = 15_000;
+    const START_GRACE_MS = 600;
     const POLL_MS = 200;
+    let sawActive = (w.mapDataRequest.activeRequestCount ?? 0) > 0;
+    let settled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      if (pollTimer !== null) clearTimeout(pollTimer);
+      w.removeHook?.("mapDataRefreshEnd", onRefreshEnd);
+      resolve(this.getMapState(w));
+    };
+
+    const onRefreshEnd = (): void => {
+      if ((w.mapDataRequest?.activeRequestCount ?? 0) === 0) {
+        finish();
+      }
+    };
+
+    w.addHook?.("mapDataRefreshEnd", onRefreshEnd);
+
     const check = (): void => {
+      if (settled) return;
       const active = w.mapDataRequest?.activeRequestCount ?? 0;
-      if (active === 0 || Date.now() - started >= MAX_WAIT) {
-        resolve(this.getMapState(w));
+      if (active > 0) sawActive = true;
+      const elapsed = Date.now() - started;
+      if (elapsed >= MAX_WAIT || (active === 0 && (sawActive || elapsed >= START_GRACE_MS))) {
+        finish();
         return;
       }
-      setTimeout(check, POLL_MS);
+      pollTimer = setTimeout(check, POLL_MS);
     };
     check();
     return promise;

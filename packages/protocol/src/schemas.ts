@@ -337,11 +337,14 @@ export const SetViewInputSchema = z.object({
   lat: LatSchema,
   lng: LngSchema,
   zoom: z.number().int().min(0).optional(),
+  waitForData: z.boolean().optional(),
 });
 export const SetViewOutputSchema = MapStateSchema;
 
 // map.fit_bounds
-export const FitBoundsInputSchema = BoundsSchema.refine(
+export const FitBoundsInputSchema = BoundsSchema.extend({
+  waitForData: z.boolean().optional(),
+}).refine(
   (b) => b.west <= b.east,
   { message: "west must be <= east" }
 );

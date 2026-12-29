@@ -214,6 +214,45 @@ describe("PageAdapter", () => {
       if (!fail(r)) return;
       expect(r.error.code).toBe("TIMEOUT");
     });
+
+    it("waits for mapDataRequest completion when waitForData=true", async () => {
+      fw.mapDataRequest = { activeRequestCount: 2 };
+      const p = adapter.handleCommand(
+        cmd("map.set_view", { lat: 48.8566, lng: 2.3522, zoom: 14, waitForData: true }),
+      );
+      fw.map._triggerMoveEnd();
+      await vi.advanceTimersByTimeAsync(400);
+      fw.mapDataRequest.activeRequestCount = 0;
+      await vi.advanceTimersByTimeAsync(250);
+      const r = await p;
+      expect(ok(r)).toBe(true);
+      if (!ok(r)) return;
+      expect((r.result as MapState).dataStatus.short).toBe("ok");
+    });
+  });
+
+  // ─── map.search_region ─────────────────────────────
+
+  describe("map.search_region", () => {
+    it("aborts and returns retryable UPSTREAM_ERROR when Nominatim fetch hangs", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init?: { signal?: AbortSignal }) => {
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          });
+        }),
+      );
+
+      const p = adapter.handleCommand(cmd("map.search_region", { term: "Slow Region" }));
+      await vi.advanceTimersByTimeAsync(8100);
+      const r = await p;
+      expect(fail(r)).toBe(true);
+      if (!fail(r)) return;
+      expect(r.error.code).toBe("UPSTREAM_ERROR");
+      expect(r.error.retryable).toBe(true);
+      expect(r.error.message).toContain("timed out");
+    });
   });
 
   // ─── map.fit_bounds ────────────────────────────────

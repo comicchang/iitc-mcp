@@ -21706,9 +21706,12 @@ var GetMapStateInputSchema = external_exports.object({});
 var SetViewInputSchema = external_exports.object({
   lat: LatSchema,
   lng: LngSchema,
-  zoom: external_exports.number().int().min(0).optional()
+  zoom: external_exports.number().int().min(0).optional(),
+  waitForData: external_exports.boolean().optional()
 });
-var FitBoundsInputSchema = BoundsSchema.refine(
+var FitBoundsInputSchema = BoundsSchema.extend({
+  waitForData: external_exports.boolean().optional()
+}).refine(
   (b) => b.west <= b.east,
   { message: "west must be <= east" }
 );
