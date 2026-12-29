@@ -109,9 +109,9 @@ function main(): void {
   void transport.start();
   injectPageAdapter(channelId);
 
-  // 页面卸载时清理
+  // 页面卸载时通知 broker 释放 session 并清理
   window.addEventListener("beforeunload", () => {
-    transport.stop();
+    transport.disconnect();
   });
 }
 

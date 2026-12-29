@@ -310,6 +310,12 @@ export const EventsRequestSchema = z.object({
   events: z.array(BridgeEventSchema),
 }).strict();
 
+// ─── Disconnect ──────────────────────────────────────────
+
+export const DisconnectRequestSchema = z.object({
+  sessionId: z.string().min(1),
+}).strict();
+
 // ─── 分页 ────────────────────────────────────────────────
 
 export const ListInputSchema = z.object({

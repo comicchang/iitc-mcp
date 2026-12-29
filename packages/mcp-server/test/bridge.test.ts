@@ -165,6 +165,29 @@ describe("BridgeBroker", () => {
     expect(b2.sessionId).not.toBe(b1.sessionId);
   });
 
+  it("handleDisconnect immediately releases session for another tab and rejects unauthorized sessionId", () => {
+    const r1 = connect();
+    const sid = (r1.body as { sessionId: string }).sessionId;
+
+    // Unauthorized disconnect must return 401 and leave active session intact
+    const bad = broker.handleDisconnect({ sessionId: "wrong-session-id" });
+    expect(bad.status).toBe(401);
+    expect(broker.hasSession()).toBe(true);
+
+    // Malformed body must return 400
+    const malformed = broker.handleDisconnect({});
+    expect(malformed.status).toBe(400);
+
+    // Matching sessionId releases immediately (204)
+    const ok = broker.handleDisconnect({ sessionId: sid });
+    expect(ok.status).toBe(204);
+    expect(broker.hasSession()).toBe(false);
+
+    // Different tabId can now connect immediately without 409
+    const r2 = connect({ ...validConnect, tabId: "another-tab" });
+    expect(r2.status).toBe(200);
+  });
+
   it("poll returns longPoll flag when no pending commands", () => {
     const { body } = connect();
     const sid = (body as { sessionId: string }).sessionId;
@@ -748,6 +771,63 @@ describe("broker + HTTP round-trip", () => {
     expect(res.status).toBe(409);
   });
 
+  it("same tabId reconnects immediately over HTTP and replaces old session", async () => {
+    const r1 = await post("/bridge/v1/connect", {
+      protocolVersion: 1,
+      pluginVersion: "1.2.4",
+      iitcVersion: "0.40.0",
+      tabId: "reload-tab",
+      capabilities: ["map"],
+    });
+    expect(r1.status).toBe(200);
+    const sid1 = (JSON.parse(r1.body) as { sessionId: string }).sessionId;
+
+    const r2 = await post("/bridge/v1/connect", {
+      protocolVersion: 1,
+      pluginVersion: "1.2.4",
+      iitcVersion: "0.40.0",
+      tabId: "reload-tab",
+      capabilities: ["map"],
+    });
+    expect(r2.status).toBe(200);
+    const sid2 = (JSON.parse(r2.body) as { sessionId: string }).sessionId;
+    expect(sid2).not.toBe(sid1);
+
+    const oldPoll = await post("/bridge/v1/poll", { sessionId: sid1, completed: [] });
+    expect(oldPoll.status).toBe(401);
+  });
+
+  it("POST /bridge/v1/disconnect returns 204, releases session immediately, and rejects unauthorized sessionId with 401", async () => {
+    const r1 = await post("/bridge/v1/connect", {
+      protocolVersion: 1,
+      pluginVersion: "1.2.4",
+      iitcVersion: "0.40.0",
+      tabId: "closing-tab",
+      capabilities: ["map"],
+    });
+    expect(r1.status).toBe(200);
+    const sid1 = (JSON.parse(r1.body) as { sessionId: string }).sessionId;
+
+    const badRes = await post("/bridge/v1/disconnect", { sessionId: "invalid-sid" });
+    expect(badRes.status).toBe(401);
+    expect(broker.hasSession()).toBe(true);
+
+    const okRes = await post("/bridge/v1/disconnect", { sessionId: sid1 });
+    expect(okRes.status).toBe(204);
+    expect(okRes.body).toBe("");
+    expect(broker.hasSession()).toBe(false);
+
+    // Another tab can connect immediately with zero 409 wait
+    const r2 = await post("/bridge/v1/connect", {
+      protocolVersion: 1,
+      pluginVersion: "1.2.4",
+      iitcVersion: "0.40.0",
+      tabId: "new-tab-after-close",
+      capabilities: ["map"],
+    });
+    expect(r2.status).toBe(200);
+  });
+
   it("events endpoint returns 204", async () => {
     const connectRes = await post("/bridge/v1/connect", {
       protocolVersion: 1,
@@ -870,7 +950,7 @@ describe("HTTP /mcp/* Bearer authentication", () => {
   it("cancels queued broker command when /mcp/call HTTP client disconnects", async () => {
     const connectRes = broker.handleConnect({
       protocolVersion: 1,
-      pluginVersion: "1.2.3",
+      pluginVersion: "1.2.4",
       iitcVersion: "0.40.0",
       tabId: "abort-tab",
       capabilities: ["map"],
@@ -906,7 +986,7 @@ describe("HTTP /mcp/* Bearer authentication", () => {
   it("delivers async completion via POST /bridge/v1/complete without stalling on active long-poll", async () => {
     const connectRes = broker.handleConnect({
       protocolVersion: 1,
-      pluginVersion: "1.2.3",
+      pluginVersion: "1.2.4",
       iitcVersion: "0.40.0",
       tabId: "async-complete-tab",
       capabilities: ["comm"],

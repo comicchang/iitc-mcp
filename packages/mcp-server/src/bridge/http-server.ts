@@ -287,6 +287,18 @@ export function startServer(
         return;
       }
 
+      if (path === "/bridge/v1/disconnect") {
+        const body = await parseBody(req, res);
+        if (body === null) return;
+        const result = broker.handleDisconnect(body);
+        if (result.status === 204) {
+          empty204(res);
+        } else {
+          json(res, result.status, result.body);
+        }
+        return;
+      }
+
       errorJson(res, 404, "NOT_FOUND", `Unknown path: ${path}`);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";

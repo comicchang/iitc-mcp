@@ -2,6 +2,12 @@
 
 All notable changes to **iitc-mcp** are documented in this file.
 
+## [1.2.4] - 2026-12-29
+
+### Fixed
+- Persisted `tabId` in per-tab `sessionStorage` in `BridgeTransport` (with safe `try/catch` fallback when unavailable) so refreshing an IITC tab reuses the same `tabId` and immediately replaces the old session without waiting up to 45–60s on `409 SESSION_CONFLICT`, while preserving multi-tab conflict protection.
+- Added `POST /bridge/v1/disconnect` (`DisconnectRequestSchema` + `BridgeBroker.handleDisconnect`) and best-effort `BridgeTransport.disconnect()` on `beforeunload` so closing a tab immediately releases the session lease while remaining harmless against older brokers.
+
 ## [1.2.3] - 2026-12-29
 
 ### Fixed

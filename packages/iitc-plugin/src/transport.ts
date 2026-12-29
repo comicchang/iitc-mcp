@@ -78,6 +78,7 @@ const MAX_JITTER_S = 1;
 const COMPLETION_CACHE_MAX = 256;
 const MAX_PENDING_EVENTS = 200;
 const EVENT_ITEM_MAX_BYTES = 512 * 1024; // 512 KiB
+const TAB_ID_STORAGE_KEY = "iitc_mcp_tab_id";
 
 const BRIDGE_CAPABILITIES = [
   "map",
@@ -94,11 +95,12 @@ const BRIDGE_CAPABILITIES = [
 
 export class BridgeTransport {
   private static readonly DEFAULT_ORIGIN = `http://127.0.0.1:${DEFAULT_PORT}`;
-  private static readonly DEFAULT_PLUGIN_VERSION = "1.2.3";
+  private static readonly DEFAULT_PLUGIN_VERSION = "1.2.4";
 
   private origin: string;
   private pluginVersion: string;
   private channelId: string;
+  private tabId: string;
   private gmXmlHttpRequest: GMXmlHttpRequest;
   private onConnectionChange?: (connected: boolean) => void;
 
@@ -133,6 +135,7 @@ export class BridgeTransport {
         : BridgeTransport.DEFAULT_ORIGIN;
     this.pluginVersion = options.pluginVersion || BridgeTransport.DEFAULT_PLUGIN_VERSION;
     this.channelId = options.channelId;
+    this.tabId = this.resolveTabId();
     this.gmXmlHttpRequest = options.gmXmlHttpRequest;
     this.onConnectionChange = options.onConnectionChange;
   }
@@ -142,6 +145,16 @@ export class BridgeTransport {
     this.running = false;
     this.cleanup();
     this.setConnected(false);
+  }
+
+  /** 主动断开并 best-effort 通知 broker 立即释放 session */
+  disconnect(): void {
+    const sid = this.sessionId;
+    this.sessionId = null;
+    this.stop();
+    if (sid) {
+      this.sendDisconnectBeacon(sid);
+    }
   }
 
   /** 是否已连接 */
@@ -212,7 +225,7 @@ export class BridgeTransport {
       protocolVersion,
       pluginVersion: this.pluginVersion,
       iitcVersion,
-      tabId: this.generateId(),
+      tabId: this.tabId,
       capabilities: BRIDGE_CAPABILITIES,
     };
 
@@ -540,6 +553,51 @@ export class BridgeTransport {
   }
 
   // ─── 工具方法 ────────────────────────────────────────
+
+  /** Best-effort disconnect notification (silently ignored on older brokers or unload errors). */
+  private sendDisconnectBeacon(sessionId: string): void {
+    try {
+      this.gmXmlHttpRequest({
+        method: "POST",
+        url: `${this.origin}/bridge/v1/disconnect`,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+        },
+        data: JSON.stringify({ sessionId }),
+        redirect: "error",
+        onload: () => {},
+        onerror: () => {},
+        ontimeout: () => {},
+      });
+    } catch {
+      // Ignore unload or transport errors; tabId reuse handles session replacement on reload.
+    }
+  }
+
+  /** Persist tabId in per-tab sessionStorage so reloads replace the old session without 409 wait. */
+  private resolveTabId(): string {
+    let generated: string | null = null;
+    try {
+      const storage =
+        typeof window !== "undefined"
+          ? window.sessionStorage
+          : typeof sessionStorage !== "undefined"
+            ? sessionStorage
+            : undefined;
+      if (storage) {
+        const existing = storage.getItem(TAB_ID_STORAGE_KEY);
+        if (typeof existing === "string" && existing.trim().length > 0) {
+          return existing;
+        }
+        generated = this.generateId();
+        storage.setItem(TAB_ID_STORAGE_KEY, generated);
+        return generated;
+      }
+    } catch {
+      // sessionStorage unavailable or restricted; fall back to an in-memory ID for this instance.
+    }
+    return generated ?? this.generateId();
+  }
 
   private generateId(): string {
     const buf = new Uint8Array(16);

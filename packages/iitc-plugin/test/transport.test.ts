@@ -215,7 +215,7 @@ describe("BridgeTransport", () => {
     expect(captured[0].headers["Content-Type"]).toBe("application/json; charset=utf-8");
     expect(captured[0].body).toMatchObject({
       protocolVersion: 1,
-      pluginVersion: "1.2.3",
+      pluginVersion: "1.2.4",
       capabilities: expect.arrayContaining(["map", "entities", "portal", "self", "tracker"]),
     });
   });
@@ -555,14 +555,14 @@ describe("BridgeTransport", () => {
       channelId: CHANNEL,
       gmXmlHttpRequest: gm,
       origin: "http://127.0.0.1:28000",
-      pluginVersion: "1.2.3",
+      pluginVersion: "1.2.4",
     });
     transport.start();
     await flush();
     transport.stop();
 
     expect(connectUrl).toBe("http://127.0.0.1:28000/bridge/v1/connect");
-    expect(connectBody?.pluginVersion).toBe("1.2.3");
+    expect(connectBody?.pluginVersion).toBe("1.2.4");
   });
 
   it("falls back to default origin if configured origin is non-loopback", async () => {
@@ -718,5 +718,132 @@ describe("BridgeTransport", () => {
     expect(completeBody?.sessionId).toBe(CONNECT_RESP.sessionId);
     expect(completeBody?.completed).toHaveLength(1);
     expect(completeBody?.completed?.[0]).toMatchObject({ id: "async-cmd-1", ok: true });
+  });
+
+  // ─── tabId persistence across reloads & disconnect ──────
+
+  it("persists and reuses tabId from sessionStorage across instances (same-tab reload)", async () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: vi.fn((k: string) => store.get(k) ?? null),
+      setItem: vi.fn((k: string, v: string) => { store.set(k, v); }),
+    };
+    const w = (globalThis as Record<string, unknown>).window as Record<string, unknown>;
+    w.sessionStorage = mockStorage;
+
+    let seed = 1;
+    vi.spyOn(crypto, "getRandomValues").mockImplementation(
+      <T extends ArrayBufferView | null>(arr: T): T => {
+        if (arr && "fill" in arr) (arr as Uint8Array).fill(seed++);
+        return arr;
+      },
+    );
+
+    const capturedTabIds: string[] = [];
+    const makeCaptureGm = (): GMXmlHttpRequest =>
+      once([
+        (d) => {
+          const body = d.data ? (JSON.parse(d.data) as { tabId: string }) : { tabId: "" };
+          capturedTabIds.push(body.tabId);
+          d.onload(makeGMResponse({ responseText: JSON.stringify(CONNECT_RESP) }));
+        },
+        respondJson("/bridge/v1/poll", { commands: [] }),
+      ]);
+
+    const t1 = makeTransport(makeCaptureGm());
+    t1.start();
+    await flush();
+    t1.stop();
+
+    // Simulate page reload in the same tab (same sessionStorage, fresh transport instance)
+    const t2 = makeTransport(makeCaptureGm());
+    t2.start();
+    await flush();
+    t2.stop();
+
+    expect(capturedTabIds).toHaveLength(2);
+    expect(capturedTabIds[0]).toBeTruthy();
+    expect(capturedTabIds[1]).toBe(capturedTabIds[0]);
+    expect(store.get("iitc_mcp_tab_id")).toBe(capturedTabIds[0]);
+
+    // Simulate a second tab with its own isolated sessionStorage
+    const otherStore = new Map<string, string>();
+    w.sessionStorage = {
+      getItem: vi.fn((k: string) => otherStore.get(k) ?? null),
+      setItem: vi.fn((k: string, v: string) => { otherStore.set(k, v); }),
+    };
+    const t3 = makeTransport(makeCaptureGm());
+    t3.start();
+    await flush();
+    t3.stop();
+
+    expect(capturedTabIds).toHaveLength(3);
+    expect(capturedTabIds[2]).not.toBe(capturedTabIds[0]);
+  });
+
+  it("falls back to an in-memory tabId when sessionStorage throws", async () => {
+    const w = (globalThis as Record<string, unknown>).window as Record<string, unknown>;
+    Object.defineProperty(w, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: storage blocked");
+      },
+    });
+
+    let tabId = "";
+    const gm = once([
+      (d) => {
+        tabId = d.data ? (JSON.parse(d.data) as { tabId: string }).tabId : "";
+        d.onload(makeGMResponse({ responseText: JSON.stringify(CONNECT_RESP) }));
+      },
+      respondJson("/bridge/v1/poll", { commands: [] }),
+    ]);
+
+    const transport = makeTransport(gm);
+    transport.start();
+    await flush();
+    transport.stop();
+
+    expect(tabId).toBeTruthy();
+  });
+
+  it("disconnect() sends best-effort POST /bridge/v1/disconnect and tolerates older broker 404", async () => {
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    const gm: GMXmlHttpRequest = vi.fn((details) => {
+      requests.push({
+        url: details.url,
+        method: details.method,
+        body: details.data ? JSON.parse(details.data) : undefined,
+      });
+      if (details.url.endsWith("/bridge/v1/connect")) {
+        details.onload(makeGMResponse({ finalUrl: details.url, responseText: JSON.stringify(CONNECT_RESP) }));
+        return;
+      }
+      if (details.url.endsWith("/bridge/v1/poll")) {
+        return;
+      }
+      if (details.url.endsWith("/bridge/v1/disconnect")) {
+        details.onload(makeGMResponse({ status: 404, statusText: "Not Found", finalUrl: details.url, responseText: "{}" }));
+      }
+    });
+
+    const transport = makeTransport(gm);
+    transport.start();
+    await flush(4);
+    expect(transport.isConnected()).toBe(true);
+
+    transport.disconnect();
+    // Second call should not send a duplicate disconnect request
+    transport.disconnect();
+
+    expect(transport.isConnected()).toBe(false);
+    expect(transport.isRunning()).toBe(false);
+
+    const disconnectReqs = requests.filter((r) => r.url.endsWith("/bridge/v1/disconnect"));
+    expect(disconnectReqs).toHaveLength(1);
+    expect(disconnectReqs[0]).toMatchObject({
+      method: "POST",
+      body: { sessionId: SESSION },
+    });
   });
 });

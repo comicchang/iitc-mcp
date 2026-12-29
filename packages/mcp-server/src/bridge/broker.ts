@@ -15,6 +15,7 @@ import {
   ConnectRequestSchema,
   PollRequestSchema,
   EventsRequestSchema,
+  DisconnectRequestSchema,
   DESTRUCTIVE_BRIDGE_METHODS,
   MAP_MUTATING_METHODS,
   LEASE_MS,
@@ -252,6 +253,23 @@ export class BridgeBroker implements BridgeClient {
       this.pushEvent(evt);
     }
 
+    return { status: 204, body: null };
+  }
+
+  /** 处理 disconnect 请求 — 校验 sessionId 并立即释放会话 */
+  handleDisconnect(req: unknown): { status: number; body: unknown } {
+    const parsed = DisconnectRequestSchema.safeParse(req);
+    if (!parsed.success) {
+      return this.errorResponse(400, "INVALID_ARGUMENT", parsed.error.message);
+    }
+
+    const { sessionId } = parsed.data;
+
+    if (!this.session || this.session.sessionId !== sessionId) {
+      return this.errorResponse(401, "UNAUTHORIZED", "Invalid session");
+    }
+
+    this.destroySession();
     return { status: 204, body: null };
   }
 

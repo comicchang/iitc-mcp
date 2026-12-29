@@ -21690,6 +21690,9 @@ var EventsRequestSchema = external_exports.object({
   sessionId: external_exports.string().min(1),
   events: external_exports.array(BridgeEventSchema)
 }).strict();
+var DisconnectRequestSchema = external_exports.object({
+  sessionId: external_exports.string().min(1)
+}).strict();
 var ListInputSchema = external_exports.object({
   scope: external_exports.literal("viewport"),
   team: TeamSchema.optional(),
@@ -21970,6 +21973,19 @@ var BridgeBroker = class {
     for (const evt of events) {
       this.pushEvent(evt);
     }
+    return { status: 204, body: null };
+  }
+  /** 处理 disconnect 请求 — 校验 sessionId 并立即释放会话 */
+  handleDisconnect(req) {
+    const parsed = DisconnectRequestSchema.safeParse(req);
+    if (!parsed.success) {
+      return this.errorResponse(400, "INVALID_ARGUMENT", parsed.error.message);
+    }
+    const { sessionId } = parsed.data;
+    if (!this.session || this.session.sessionId !== sessionId) {
+      return this.errorResponse(401, "UNAUTHORIZED", "Invalid session");
+    }
+    this.destroySession();
     return { status: 204, body: null };
   }
   /** 入队命令，等待完成 (BridgeClient.call) */
@@ -22565,6 +22581,17 @@ function startServer(broker, opts) {
         const body = await parseBody(req, res);
         if (body === null) return;
         const result = broker.handleEvents(body);
+        if (result.status === 204) {
+          empty204(res);
+        } else {
+          json2(res, result.status, result.body);
+        }
+        return;
+      }
+      if (path === "/bridge/v1/disconnect") {
+        const body = await parseBody(req, res);
+        if (body === null) return;
+        const result = broker.handleDisconnect(body);
         if (result.status === 204) {
           empty204(res);
         } else {
@@ -32361,7 +32388,7 @@ var MCPServerBridge = class {
     this.readOnly = opts.readOnly ?? false;
     this.mcpServer = new McpServer({
       name: "iitc-mcp",
-      version: "1.2.3"
+      version: "1.2.4"
     });
     this.registerTools();
     this.registerResources();

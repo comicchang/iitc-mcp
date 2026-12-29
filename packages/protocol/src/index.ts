@@ -23,6 +23,7 @@ export {
   PollRequestSchema,
   PollResponseSchema,
   EventsRequestSchema,
+  DisconnectRequestSchema,
   // 命令/完成/事件
   BridgeCommandSchema,
   BridgeCompletionSchema,
@@ -88,6 +89,7 @@ export type {
   PollRequest,
   PollResponse,
   EventsRequest,
+  DisconnectRequest,
   // 命令/完成/事件
   BridgeCommand,
   BridgeCompletion,

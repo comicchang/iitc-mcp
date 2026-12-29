@@ -9,6 +9,7 @@ import type {
   PollRequestSchema,
   PollResponseSchema,
   EventsRequestSchema,
+  DisconnectRequestSchema,
   BridgeCommandSchema,
   BridgeCompletionSchema,
   BridgeEventSchema,
@@ -68,6 +69,7 @@ export type ConnectResponse = z.infer<typeof ConnectResponseSchema>;
 export type PollRequest = z.infer<typeof PollRequestSchema>;
 export type PollResponse = z.infer<typeof PollResponseSchema>;
 export type EventsRequest = z.infer<typeof EventsRequestSchema>;
+export type DisconnectRequest = z.infer<typeof DisconnectRequestSchema>;
 
 // 命令/完成/事件
 export type BridgeCommand = z.infer<typeof BridgeCommandSchema>;
