@@ -6894,7 +6894,7 @@ var protocolVersion = 1;
 var DEFAULT_PORT = 27342;
 var LEASE_MS = 45e3;
 var HEARTBEAT_MS = 15e3;
-var MAX_BODY_BYTES = 1048576;
+var MAX_BODY_BYTES = 16 * 1024 * 1024;
 var POLL_TIMEOUT_MS = 25e3;
 var DEFAULT_PAGE_LIMIT = 500;
 var MAX_PAGE_LIMIT = 2e3;
@@ -22402,7 +22402,8 @@ async function parseBody(req, res) {
     return JSON.parse(raw.toString("utf-8"));
   } catch (err) {
     const isTooLarge = err instanceof Error && err.message === "BODY_TOO_LARGE";
-    const msg = isTooLarge ? "Request body exceeds 1 MiB" : "Invalid JSON body";
+    const limitMiB = Math.round(MAX_BODY_BYTES / (1024 * 1024));
+    const msg = isTooLarge ? `Request body exceeds ${limitMiB} MiB` : "Invalid JSON body";
     errorJson(res, isTooLarge ? 413 : 400, "INVALID_ARGUMENT", msg);
     return null;
   }
