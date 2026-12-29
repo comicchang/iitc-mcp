@@ -21919,6 +21919,26 @@ var BridgeBroker = class {
     }
     return { status: 200, body: null, longPoll: true };
   }
+  /** 处理异步命令完成上报 — 不中断当前 long-poll */
+  handleComplete(req) {
+    const parsed = PollRequestSchema.safeParse(req);
+    if (!parsed.success) {
+      return this.errorResponse(400, "INVALID_ARGUMENT", parsed.error.message);
+    }
+    const { sessionId, completed } = parsed.data;
+    if (!this.session || this.session.sessionId !== sessionId) {
+      return this.errorResponse(401, "UNAUTHORIZED", "Invalid session");
+    }
+    if (Date.now() - this.session.lastPollAt > this.leaseMs) {
+      this.destroySession();
+      return this.errorResponse(401, "UNAUTHORIZED", "Session lease expired");
+    }
+    this.session.lastPollAt = Date.now();
+    for (const comp of completed) {
+      this.handleCompletion(comp);
+    }
+    return { status: 204, body: null };
+  }
   /** 设置 long-poll 等待器 */
   setupLongPoll(callback) {
     this.clearPollWaiter();
@@ -22528,6 +22548,17 @@ function startServer(broker, opts) {
           return;
         }
         json2(res, result.status, result.body);
+        return;
+      }
+      if (path === "/bridge/v1/complete") {
+        const body = await parseBody(req, res);
+        if (body === null) return;
+        const result = broker.handleComplete(body);
+        if (result.status === 204) {
+          empty204(res);
+        } else {
+          json2(res, result.status, result.body);
+        }
         return;
       }
       if (path === "/bridge/v1/events") {
@@ -32330,7 +32361,7 @@ var MCPServerBridge = class {
     this.readOnly = opts.readOnly ?? false;
     this.mcpServer = new McpServer({
       name: "iitc-mcp",
-      version: "1.2.2"
+      version: "1.2.3"
     });
     this.registerTools();
     this.registerResources();

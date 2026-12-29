@@ -215,7 +215,7 @@ describe("BridgeTransport", () => {
     expect(captured[0].headers["Content-Type"]).toBe("application/json; charset=utf-8");
     expect(captured[0].body).toMatchObject({
       protocolVersion: 1,
-      pluginVersion: "1.2.2",
+      pluginVersion: "1.2.3",
       capabilities: expect.arrayContaining(["map", "entities", "portal", "self", "tracker"]),
     });
   });
@@ -555,14 +555,14 @@ describe("BridgeTransport", () => {
       channelId: CHANNEL,
       gmXmlHttpRequest: gm,
       origin: "http://127.0.0.1:28000",
-      pluginVersion: "1.2.2",
+      pluginVersion: "1.2.3",
     });
     transport.start();
     await flush();
     transport.stop();
 
     expect(connectUrl).toBe("http://127.0.0.1:28000/bridge/v1/connect");
-    expect(connectBody?.pluginVersion).toBe("1.2.2");
+    expect(connectBody?.pluginVersion).toBe("1.2.3");
   });
 
   it("falls back to default origin if configured origin is non-loopback", async () => {
@@ -672,5 +672,51 @@ describe("BridgeTransport", () => {
     expect(flushedEvents).toHaveLength(200);
     expect(flushedEvents[0].eventId).toBe("evt-50");
     expect(flushedEvents[199].eventId).toBe("evt-249");
+  });
+
+  // ─── Async completion flush while long-poll is in flight ─
+
+  it("flushes async completions via /bridge/v1/complete immediately while /bridge/v1/poll is parked", async () => {
+    const mockDoc = activeMockDocument!;
+    let completeBody: { sessionId?: string; completed?: Array<{ id: string; ok: boolean; result?: unknown }> } | undefined;
+    let pollResolve: (() => void) | null = null;
+
+    const gm: GMXmlHttpRequest = vi.fn((details) => {
+      if (details.url.endsWith("/bridge/v1/connect")) {
+        details.onload(makeGMResponse({ finalUrl: details.url, responseText: JSON.stringify(CONNECT_RESP) }));
+        return;
+      }
+      if (details.url.endsWith("/bridge/v1/poll")) {
+        // Park the long-poll instead of responding immediately
+        pollResolve = () => {
+          details.onload(makeGMResponse({ finalUrl: details.url, responseText: '{"commands":[]}' }));
+        };
+        return;
+      }
+      if (details.url.endsWith("/bridge/v1/complete")) {
+        completeBody = details.data ? JSON.parse(details.data) : undefined;
+        details.onload(makeGMResponse({ status: 204, finalUrl: details.url, responseText: "" }));
+        return;
+      }
+      details.onload(makeGMResponse({ finalUrl: details.url, responseText: "{}" }));
+    });
+
+    const transport = makeTransport(gm);
+    transport.start();
+    await flush(4);
+    expect(pollResolve).not.toBeNull();
+
+    // Async command finishes while the long-poll is still open
+    mockDoc.dispatchEvent(
+      new CustomEvent(`iitc-mcp:${CHANNEL}:completion`, {
+        detail: { id: "async-cmd-1", ok: true, result: { items: [], complete: true } },
+      }),
+    );
+    await flush(4);
+    transport.stop();
+
+    expect(completeBody?.sessionId).toBe(CONNECT_RESP.sessionId);
+    expect(completeBody?.completed).toHaveLength(1);
+    expect(completeBody?.completed?.[0]).toMatchObject({ id: "async-cmd-1", ok: true });
   });
 });

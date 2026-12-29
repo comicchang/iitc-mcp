@@ -94,7 +94,7 @@ const BRIDGE_CAPABILITIES = [
 
 export class BridgeTransport {
   private static readonly DEFAULT_ORIGIN = `http://127.0.0.1:${DEFAULT_PORT}`;
-  private static readonly DEFAULT_PLUGIN_VERSION = "1.2.2";
+  private static readonly DEFAULT_PLUGIN_VERSION = "1.2.3";
 
   private origin: string;
   private pluginVersion: string;
@@ -109,6 +109,8 @@ export class BridgeTransport {
   private pendingCompletions: BridgeCompletion[] = [];
   private pendingEvents: BridgeEvent[] = [];
   private eventSequence = 0;
+  private pollInFlight = false;
+  private flushingCompletions = false;
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
@@ -238,14 +240,20 @@ export class BridgeTransport {
     const completions = [...this.pendingCompletions];
     this.pendingCompletions = [];
 
-    const resp = await this.httpRequest<PollResponse>(
-      "POST",
-      "/bridge/v1/poll",
-      {
-        sessionId: this.sessionId,
-        completed: completions,
-      },
-    );
+    let resp: PollResponse;
+    this.pollInFlight = true;
+    try {
+      resp = await this.httpRequest<PollResponse>(
+        "POST",
+        "/bridge/v1/poll",
+        {
+          sessionId: this.sessionId,
+          completed: completions,
+        },
+      );
+    } finally {
+      this.pollInFlight = false;
+    }
 
     // 验证响应 — 简单检查，MCP server 端已做完整 schema 验证
     if (!resp || !Array.isArray(resp.commands)) {
@@ -297,6 +305,9 @@ export class BridgeTransport {
       if (this.completionCache.has(cacheKey)) return;
       this.addToCompletionCache(cacheKey);
       this.pendingCompletions.push(completion);
+      if (this.connected && this.pollInFlight) {
+        void this.flushCompletions();
+      }
     };
 
     const onPageEvent = (e: Event) => {
@@ -333,6 +344,32 @@ export class BridgeTransport {
       document.removeEventListener(`${prefix}event`, onPageEvent);
       document.removeEventListener(`${prefix}status-request`, onStatusRequest);
     };
+  }
+
+  private async flushCompletions(): Promise<void> {
+    if (this.flushingCompletions) return;
+    this.flushingCompletions = true;
+    try {
+      while (this.running && this.connected && this.sessionId && this.pendingCompletions.length > 0) {
+        const sid = this.sessionId;
+        const batch = [...this.pendingCompletions];
+        this.pendingCompletions = [];
+        try {
+          await this.httpRequest<void>("POST", "/bridge/v1/complete", {
+            sessionId: sid,
+            completed: batch,
+          });
+        } catch {
+          // Restore unsent completions so the next /bridge/v1/poll delivers them (also compatible with older brokers).
+          if (this.sessionId === sid) {
+            this.pendingCompletions.unshift(...batch);
+          }
+          break;
+        }
+      }
+    } finally {
+      this.flushingCompletions = false;
+    }
   }
 
   /** 派发命令到 page via CustomEvent */
@@ -448,7 +485,7 @@ export class BridgeTransport {
             reject(err);
             return;
           }
-          if (path === "/bridge/v1/events") {
+          if (path === "/bridge/v1/events" || path === "/bridge/v1/complete") {
             resolve(undefined as T);
             return;
           }

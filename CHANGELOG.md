@@ -2,6 +2,11 @@
 
 All notable changes to **iitc-mcp** are documented in this file.
 
+## [1.2.3] - 2026-12-29
+
+### Fixed
+- Added `POST /bridge/v1/complete` endpoint and immediate async completion flushing in `BridgeTransport` when a `/bridge/v1/poll` long-poll is in flight, fixing a 25-second stall/timeout on all asynchronous commands (`comm.list`, `map.set_view`, `map.fit_bounds`, `map.search_region`, `portal.get_details`, `portal.select`, `search.query`, `comm.send`, `redeem.submit`) without interrupting the active long-poll.
+
 ## [1.2.2] - 2026-12-29
 
 ### Added

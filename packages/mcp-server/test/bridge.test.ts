@@ -870,7 +870,7 @@ describe("HTTP /mcp/* Bearer authentication", () => {
   it("cancels queued broker command when /mcp/call HTTP client disconnects", async () => {
     const connectRes = broker.handleConnect({
       protocolVersion: 1,
-      pluginVersion: "1.2.2",
+      pluginVersion: "1.2.3",
       iitcVersion: "0.40.0",
       tabId: "abort-tab",
       capabilities: ["map"],
@@ -901,5 +901,46 @@ describe("HTTP /mcp/* Bearer authentication", () => {
     // Poll should see 0 pending commands because disconnect aborted it
     const poll = broker.handlePoll({ sessionId: sid, completed: [] });
     expect(poll.longPoll).toBe(true);
+  });
+
+  it("delivers async completion via POST /bridge/v1/complete without stalling on active long-poll", async () => {
+    const connectRes = broker.handleConnect({
+      protocolVersion: 1,
+      pluginVersion: "1.2.3",
+      iitcVersion: "0.40.0",
+      tabId: "async-complete-tab",
+      capabilities: ["comm"],
+    });
+    const sid = (connectRes.body as { sessionId: string }).sessionId;
+    broker.markBridgeReady();
+
+    // 1. Caller enqueues an async command (e.g. comm.list)
+    const callPromise = broker.call("comm.list", { channel: "all", limit: 3 }, { timeoutMs: 2000 });
+
+    // 2. First poll picks up the command
+    const poll1 = await makeReq(server.port, "", "/bridge/v1/poll", { sessionId: sid, completed: [] });
+    expect(poll1.status).toBe(200);
+    const cmds = (JSON.parse(poll1.body) as { commands: Array<{ id: string }> }).commands;
+    expect(cmds).toHaveLength(1);
+    const cmdId = cmds[0].id;
+
+    // 3. Second poll parks in long-poll (simulating BridgeTransport looping before async command completes)
+    const longPollPromise = makeReq(server.port, "", "/bridge/v1/poll", { sessionId: sid, completed: [] });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 4. Async completion arrives out-of-band via /bridge/v1/complete
+    const completeRes = await makeReq(server.port, "", "/bridge/v1/complete", {
+      sessionId: sid,
+      completed: [{ id: cmdId, ok: true, result: { items: [], complete: true } }],
+    });
+    expect(completeRes.status).toBe(204);
+
+    // 5. Caller resolves immediately without waiting 25s for the long-poll to time out
+    const result = await callPromise;
+    expect(result).toEqual({ items: [], complete: true });
+
+    // Clean up parked long-poll
+    broker.destroySession();
+    await longPollPromise;
   });
 });

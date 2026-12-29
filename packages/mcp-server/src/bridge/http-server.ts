@@ -263,6 +263,18 @@ export function startServer(
         return;
       }
 
+      if (path === "/bridge/v1/complete") {
+        const body = await parseBody(req, res);
+        if (body === null) return;
+        const result = broker.handleComplete(body);
+        if (result.status === 204) {
+          empty204(res);
+        } else {
+          json(res, result.status, result.body);
+        }
+        return;
+      }
+
       if (path === "/bridge/v1/events") {
         const body = await parseBody(req, res);
         if (body === null) return;

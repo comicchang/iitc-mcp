@@ -189,6 +189,33 @@ export class BridgeBroker implements BridgeClient {
     return { status: 200, body: null, longPoll: true };
   }
 
+  /** 处理异步命令完成上报 — 不中断当前 long-poll */
+  handleComplete(req: unknown): { status: number; body: unknown } {
+    const parsed = PollRequestSchema.safeParse(req);
+    if (!parsed.success) {
+      return this.errorResponse(400, "INVALID_ARGUMENT", parsed.error.message);
+    }
+
+    const { sessionId, completed } = parsed.data;
+
+    if (!this.session || this.session.sessionId !== sessionId) {
+      return this.errorResponse(401, "UNAUTHORIZED", "Invalid session");
+    }
+
+    if (Date.now() - this.session.lastPollAt > this.leaseMs) {
+      this.destroySession();
+      return this.errorResponse(401, "UNAUTHORIZED", "Session lease expired");
+    }
+
+    this.session.lastPollAt = Date.now();
+
+    for (const comp of completed) {
+      this.handleCompletion(comp);
+    }
+
+    return { status: 204, body: null };
+  }
+
   /** 设置 long-poll 等待器 */
   setupLongPoll(callback: (commands: BridgeCommand[]) => void): NodeJS.Timeout {
     this.clearPollWaiter();
