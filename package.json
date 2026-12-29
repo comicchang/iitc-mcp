@@ -1,6 +1,6 @@
 {
   "name": "iitc-mcp",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Bridge between IITC (Ingress Intel Total Conversion) and MCP (Model Context Protocol) AI agents",
   "author": "comicchang",
   "homepage": "https://github.com/comicchang/iitc-mcp#readme",

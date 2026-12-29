@@ -215,7 +215,7 @@ describe("BridgeTransport", () => {
     expect(captured[0].headers["Content-Type"]).toBe("application/json; charset=utf-8");
     expect(captured[0].body).toMatchObject({
       protocolVersion: 1,
-      pluginVersion: "1.2.0",
+      pluginVersion: "1.2.1",
       capabilities: expect.arrayContaining(["map", "entities", "portal", "self", "tracker"]),
     });
   });
@@ -555,14 +555,14 @@ describe("BridgeTransport", () => {
       channelId: CHANNEL,
       gmXmlHttpRequest: gm,
       origin: "http://127.0.0.1:28000",
-      pluginVersion: "1.2.0",
+      pluginVersion: "1.2.1",
     });
     transport.start();
     await flush();
     transport.stop();
 
     expect(connectUrl).toBe("http://127.0.0.1:28000/bridge/v1/connect");
-    expect(connectBody?.pluginVersion).toBe("1.2.0");
+    expect(connectBody?.pluginVersion).toBe("1.2.1");
   });
 
   it("falls back to default origin if configured origin is non-loopback", async () => {

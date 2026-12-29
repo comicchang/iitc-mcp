@@ -2,6 +2,16 @@
 
 All notable changes to **iitc-mcp** are documented in this file.
 
+## [1.2.1] - 2026-11-28
+
+### Fixed
+- Hardened bridge security and lifecycle (`6dd5c23`):
+  - Replaced length-branching token check with SHA-256 + `crypto.timingSafeEqual`.
+  - Tightened loopback `Host` regex (including `[::1]`), enforced `Origin` allowlist (`intel.ingress.com`, `intel-x.ingress.com`, or same-port loopback) to block DNS rebinding / CSRF, and added `X-Content-Type-Options: nosniff` headers.
+  - Wrapped HTTP request handler in `try/catch`, guarded duplicate header writes, switched shutdown to `closeAllConnections()`, and added `error` handler after listen.
+  - Added long-poll `unref()`, abort listener cleanup, bounded `count` (`1`–`1000`), remote control timeouts (`10s`), backoff timer cancellation on `BridgeTransport.cleanup()`, and idempotent `start()` / double-SIGINT exit.
+  - Enforced `0o700` config dir and `0o600` lock file permissions with PID/timestamp and stale-lock recovery (`30s`).
+
 ## [1.2.0] - 2026-11-26
 
 ### Added
