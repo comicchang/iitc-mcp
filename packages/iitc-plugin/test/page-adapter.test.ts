@@ -573,6 +573,45 @@ describe("PageAdapter", () => {
       if (!ok(r)) return;
       expect((r.result as { items: CommMessage[] }).items.length).toBe(3);
     });
+
+    it("parses real IITC tuple-format plext markup", async () => {
+      fw.IITC = {
+        search: { doSearch: vi.fn(), lastSearch: null },
+        comm: {
+          _channelsData: {
+            all: {
+              guids: ["msg-tuple-1"],
+              data: {
+                "msg-tuple-1": [
+                  1720000000123, null, null, null,
+                  {
+                    time: 1720000000123,
+                    msgToPlayer: false,
+                    player: { name: "AgentAlpha", team: "ENLIGHTENED" },
+                    markup: [
+                      ["PLAYER", { plain: "AgentAlpha", team: "ENLIGHTENED" }],
+                      ["TEXT", { plain: " deployed a Resonator on " }],
+                      ["PORTAL", { plain: "Central Park (NYC)", name: "Central Park", latE6: 40785091, lngE6: -73968285 }],
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+          requestChannel: vi.fn(),
+        },
+      };
+      const r = await adapter.handleCommand(cmd("comm.list", { channel: "all" }));
+      expect(ok(r)).toBe(true);
+      if (!ok(r)) return;
+      const cr = r.result as { items: CommMessage[]; complete: boolean };
+      expect(cr.items.length).toBe(1);
+      expect(cr.items[0].player).toEqual({ name: "AgentAlpha", team: "E" });
+      expect(cr.items[0].text).toBe("AgentAlpha deployed a Resonator on Central Park");
+      expect(cr.items[0].portals).toEqual([
+        { name: "Central Park", lat: 40.785091, lng: -73.968285 },
+      ]);
+    });
   });
 
   // ─── comm.send ─────────────────────────────────────

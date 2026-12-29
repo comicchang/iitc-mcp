@@ -122,7 +122,7 @@ describe("BridgeBroker", () => {
     expect(body.sessionId).toBeTruthy();
     expect(body.leaseMs).toBe(45_000);
     expect(body.heartbeatMs).toBe(15_000);
-    expect(body.maxBodyBytes).toBe(1_048_576);
+    expect(body.maxBodyBytes).toBe(16 * 1024 * 1024);
   });
 
   it("rejects connect with wrong protocolVersion", () => {
@@ -567,7 +567,7 @@ describe("HTTP bridge server", () => {
     expect(body.sessionId).toBeTruthy();
     expect(body.leaseMs).toBe(45_000);
     expect(body.heartbeatMs).toBe(15_000);
-    expect(body.maxBodyBytes).toBe(1_048_576);
+    expect(body.maxBodyBytes).toBe(16 * 1024 * 1024);
   });
 
   it("connect rejects invalid body with 400", async () => {
@@ -639,10 +639,29 @@ describe("HTTP bridge server", () => {
     expect(res.status).toBe(401);
   });
 
-  it("rejects body over 1 MiB", async () => {
-    const bigBody = { data: "x".repeat(1_048_577) };
+  it("rejects body over MAX_BODY_BYTES (16 MiB)", async () => {
+    const bigBody = { data: "x".repeat(16 * 1024 * 1024 + 1) };
     const res = await makeReq(server.port, TOKEN, "/bridge/v1/connect", bigBody);
     expect(res.status).toBe(413);
+  });
+
+  it("accepts multi-megabyte completion payload in poll", async () => {
+    const connectRes = await makeReq(server.port, TOKEN, "/bridge/v1/connect", validConnect);
+    const sid = JSON.parse(connectRes.body).sessionId;
+    broker.markBridgeReady();
+    const callPromise = broker.call("entities.export_geojson", { scope: "viewport" });
+    const poll1 = await makeReq(server.port, TOKEN, "/bridge/v1/poll", { sessionId: sid, completed: [] });
+    const cmdId = JSON.parse(poll1.body).commands[0].id as string;
+    const bigBlob = "x".repeat(2 * 1024 * 1024);
+    const poll2Promise = makeReq(server.port, TOKEN, "/bridge/v1/poll", {
+      sessionId: sid,
+      completed: [{ id: cmdId, ok: true, result: { blob: bigBlob } }],
+    });
+    const resolved = (await callPromise) as { blob: string };
+    expect(resolved.blob.length).toBe(2 * 1024 * 1024);
+    broker.destroySession();
+    const poll2 = await poll2Promise;
+    expect(poll2.status).toBe(200);
   });
 
   it("rejects non-loopback Host header", async () => {

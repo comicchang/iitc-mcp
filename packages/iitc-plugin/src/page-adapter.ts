@@ -789,45 +789,87 @@ function normalizeSearchResults(results: Record<string, unknown>[]): SearchResul
   return items;
 }
 
+function normalizeMarkupEntry(
+  chunk: unknown,
+): { type: string; data: Record<string, unknown> } | null {
+  // Real IITC/Ingress plext.markup uses 2-element tuples: [type, data]
+  if (Array.isArray(chunk) && chunk.length >= 2 && typeof chunk[0] === "string") {
+    const payload =
+      chunk[1] !== null && typeof chunk[1] === "object"
+        ? (chunk[1] as Record<string, unknown>)
+        : {};
+    return { type: chunk[0], data: payload };
+  }
+  // Structured object form: { type, text?, plain?, markup? }
+  if (chunk !== null && typeof chunk === "object") {
+    const obj = chunk as Record<string, unknown>;
+    if (typeof obj.type === "string") {
+      return { type: obj.type, data: obj };
+    }
+  }
+  return null;
+}
+
 function parseCommMessage(guid: string, raw: Record<string, unknown>, channel: string): CommMessage | null {
   try {
     const time = raw.time as number | undefined;
     const msgToPlayer = raw.msgToPlayer as boolean | undefined;
     const player = raw.player as Record<string, unknown> | undefined;
-    const markup = raw.markup as Array<Record<string, unknown>> | undefined;
-    if (!player || !markup) return null;
+    const plext = raw.plext as Record<string, unknown> | undefined;
+    const markup = (raw.markup ?? plext?.markup) as unknown[] | undefined;
+    if (!markup || !Array.isArray(markup)) return null;
 
-    const team = normalizeTeam(String(player.team ?? "N"));
+    let playerName = typeof player?.name === "string" && player.name ? player.name : "";
+    let playerTeamRaw = typeof player?.team === "string" && player.team ? player.team : "";
     let text = "";
     const portals: CommMessage["portals"] = [];
 
-    for (const chunk of markup) {
-      switch (chunk.type) {
+    for (const rawChunk of markup) {
+      const entry = normalizeMarkupEntry(rawChunk);
+      if (!entry) continue;
+      const { type, data } = entry;
+      const nested =
+        data.markup !== null && typeof data.markup === "object"
+          ? (data.markup as Record<string, unknown>)
+          : undefined;
+      switch (type) {
         case "TEXT":
-          text += String(chunk.text ?? "");
+          text += String(data.plain ?? data.text ?? "");
           break;
         case "PLAYER":
         case "SENDER":
-        case "AT_PLAYER":
-          text += String((chunk.plain as string) ?? (chunk.markup as Record<string, unknown>)?.plain ?? "");
+        case "AT_PLAYER": {
+          const plain = String(data.plain ?? nested?.plain ?? "");
+          text += plain;
+          if (!playerName && (type === "PLAYER" || type === "SENDER") && plain) {
+            playerName = plain.replace(/:\s*$/, "").trim();
+          }
+          if (!playerTeamRaw && typeof data.team === "string" && data.team) {
+            playerTeamRaw = data.team;
+          }
           break;
+        }
         case "PORTAL": {
-          const pm = chunk.markup as Record<string, unknown> | undefined;
-          text += String(pm?.name ?? "?");
+          const pm = nested ?? data;
+          const name = String(pm.name ?? pm.plain ?? "?");
+          text += name;
           portals.push({
-            name: String(pm?.name ?? ""),
-            lat: Number(pm?.latE6 ?? 0) / 1e6,
-            lng: Number(pm?.lngE6 ?? 0) / 1e6,
+            name: String(pm.name ?? pm.plain ?? ""),
+            lat: Number(pm.latE6 ?? 0) / 1e6,
+            lng: Number(pm.lngE6 ?? 0) / 1e6,
           });
           break;
         }
         case "FACTION":
-          text += String((chunk.plain as string) ?? "");
+          text += String(data.plain ?? data.text ?? "");
           break;
         default:
-          text += String(chunk.plain ?? "");
+          text += String(data.plain ?? data.text ?? "");
       }
     }
+
+    if (!player && !playerName && !text) return null;
+    const team = normalizeTeam(String(playerTeamRaw || "N"));
 
     return {
       guid,
@@ -836,7 +878,7 @@ function parseCommMessage(guid: string, raw: Record<string, unknown>, channel: s
       type: msgToPlayer ? "PLAYER_GENERATED" : "SYSTEM",
       automated: false,
       team,
-      player: { name: String(player.name ?? "unknown"), team },
+      player: { name: playerName || "unknown", team },
       text,
       portals,
     };

@@ -109,7 +109,8 @@ async function parseBody(req: IncomingMessage, res: ServerResponse): Promise<unk
     return JSON.parse(raw.toString("utf-8"));
   } catch (err: unknown) {
     const isTooLarge = err instanceof Error && err.message === "BODY_TOO_LARGE";
-    const msg = isTooLarge ? "Request body exceeds 1 MiB" : "Invalid JSON body";
+    const limitMiB = Math.round(MAX_BODY_BYTES / (1024 * 1024));
+    const msg = isTooLarge ? `Request body exceeds ${limitMiB} MiB` : "Invalid JSON body";
     errorJson(res, isTooLarge ? 413 : 400, "INVALID_ARGUMENT", msg);
     return null;
   }

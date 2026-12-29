@@ -10,8 +10,8 @@ export const LEASE_MS = 45_000;
 /** Heartbeat 间隔 */
 export const HEARTBEAT_MS = 15_000;
 
-/** 最大 body 字节数 */
-export const MAX_BODY_BYTES = 1_048_576;
+/** 最大 body 字节数（16 MiB，支持高密度视口 GeoJSON 导出） */
+export const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
 /** Long-poll 最大等待时间 */
 export const POLL_TIMEOUT_MS = 25_000;
