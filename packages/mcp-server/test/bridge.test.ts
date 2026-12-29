@@ -870,7 +870,7 @@ describe("HTTP /mcp/* Bearer authentication", () => {
   it("cancels queued broker command when /mcp/call HTTP client disconnects", async () => {
     const connectRes = broker.handleConnect({
       protocolVersion: 1,
-      pluginVersion: "1.2.1",
+      pluginVersion: "1.2.2",
       iitcVersion: "0.40.0",
       tabId: "abort-tab",
       capabilities: ["map"],

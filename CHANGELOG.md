@@ -2,6 +2,17 @@
 
 All notable changes to **iitc-mcp** are documented in this file.
 
+## [1.2.2] - 2026-12-29
+
+### Added
+- Optional `waitForData` boolean parameter on `map.set_view` and `map.fit_bounds` to wait for IITC tile refresh completion before returning `MapState`.
+
+### Fixed
+- Raised bridge HTTP `MAX_BODY_BYTES` from `1 MiB` to `16 MiB` so dense-viewport `entities.export_geojson` payloads do not fail with HTTP 413 (`64e90dc`).
+- Updated `parseCommMessage` to accept IITC 2-element tuple `plext.markup` entries (`[type, data]`) alongside object entries (`64e90dc`).
+- Added an 8-second `AbortController` timeout to Nominatim geocoding requests in `map.search_region` to prevent bridge stalls (`69405af`).
+- Hardened `waitForMapData` with `mapDataRefreshEnd` hook subscription and an initial settle window so map data queries do not resolve before IITC queues tile requests; reflected active loading state in `map.get_state` `dataStatus.short` (`69405af`).
+
 ## [1.2.1] - 2026-11-28
 
 ### Fixed
