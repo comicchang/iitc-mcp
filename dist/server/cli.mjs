@@ -21806,13 +21806,16 @@ var SearchQueryOutputSchema = external_exports.object({
 });
 var CommListInputSchema = external_exports.object({
   channel: CommChannelSchema,
-  limit: external_exports.number().int().min(1).max(200).default(50),
+  limit: external_exports.number().int().min(1).max(500).default(50),
   beforeMs: UnixMsSchema.optional(),
-  refresh: external_exports.boolean().default(false)
+  refresh: external_exports.boolean().default(false),
+  older: external_exports.boolean().default(false)
 });
 var CommListOutputSchema = external_exports.object({
   items: external_exports.array(CommMessageSchema),
-  complete: external_exports.boolean()
+  complete: external_exports.boolean(),
+  oldestTimestampMs: UnixMsSchema.optional(),
+  hasMoreOlder: external_exports.boolean().optional()
 });
 var CommSendInputSchema = external_exports.object({
   channel: external_exports.enum(["all", "faction"]),
@@ -32264,7 +32267,7 @@ var TOOL_SPECS = [
   {
     name: "iitc_list_comm",
     method: "comm.list",
-    description: "List COMM (communication) messages from a channel. Optionally refreshes from Intel before reading.",
+    description: "List COMM (communication) messages from a channel. Set refresh=true for newer messages or older=true (optionally paired with beforeMs) to page backwards through historical COMM logs.",
     inputSchema: CommListInputSchema,
     outputSchema: CommListOutputSchema,
     annotations: READ_ONLY_ANNOTATIONS
@@ -32388,7 +32391,7 @@ var MCPServerBridge = class {
     this.readOnly = opts.readOnly ?? false;
     this.mcpServer = new McpServer({
       name: "iitc-mcp",
-      version: "1.2.4"
+      version: "1.2.5"
     });
     this.registerTools();
     this.registerResources();

@@ -465,13 +465,16 @@ export const SearchQueryOutputSchema = z.object({
 // comm.list
 export const CommListInputSchema = z.object({
   channel: CommChannelSchema,
-  limit: z.number().int().min(1).max(200).default(50),
+  limit: z.number().int().min(1).max(500).default(50),
   beforeMs: UnixMsSchema.optional(),
   refresh: z.boolean().default(false),
+  older: z.boolean().default(false),
 });
 export const CommListOutputSchema = z.object({
   items: z.array(CommMessageSchema),
   complete: z.boolean(),
+  oldestTimestampMs: UnixMsSchema.optional(),
+  hasMoreOlder: z.boolean().optional(),
 });
 
 // comm.send

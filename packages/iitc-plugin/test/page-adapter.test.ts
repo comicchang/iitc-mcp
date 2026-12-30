@@ -651,6 +651,101 @@ describe("PageAdapter", () => {
         { name: "Central Park", lat: 40.785091, lng: -73.968285 },
       ]);
     });
+
+    it("loads older historical COMM messages when older=true", async () => {
+      const idleReset = vi.fn();
+      const hooks = new Map<string, Set<(...args: unknown[]) => void>>();
+      fw.addHook.mockImplementation((event: string, fn: (...args: unknown[]) => void) => {
+        const set = hooks.get(event) ?? new Set();
+        set.add(fn);
+        hooks.set(event, set);
+      });
+      fw.removeHook.mockImplementation((event: string, fn: (...args: unknown[]) => void) => {
+        hooks.get(event)?.delete(fn);
+      });
+      const channelData = {
+        guids: ["msg-new"],
+        oldestGUID: "msg-new",
+        oldestTimestamp: 1720000005000,
+        data: {
+          "msg-new": [
+            1720000005000, null, null, null,
+            {
+              time: 1720000005000,
+              msgToPlayer: false,
+              player: { name: "NewPlayer", team: "R" },
+              markup: [["TEXT", { plain: "newer" }]],
+            },
+          ],
+        } as Record<string, unknown[]>,
+      };
+      const requestChannel = vi.fn((channel: string, getOlder: boolean) => {
+        expect(channel).toBe("all");
+        expect(getOlder).toBe(true);
+        channelData.guids.unshift("msg-old");
+        channelData.oldestGUID = "msg-old";
+        channelData.oldestTimestamp = 1720000001000;
+        channelData.data["msg-old"] = [
+          1720000001000, null, null, null,
+          {
+            time: 1720000001000,
+            msgToPlayer: false,
+            player: { name: "OldPlayer", team: "E" },
+            markup: [["TEXT", { plain: "older history" }]],
+          },
+        ];
+        for (const fn of [...(hooks.get("commDataAvailable") ?? [])]) {
+          fn({ channel: "all" });
+        }
+      });
+      fw.IITC = {
+        search: { doSearch: vi.fn(), lastSearch: null },
+        idle: { reset: idleReset },
+        comm: { _channelsData: { all: channelData }, requestChannel },
+      };
+
+      const r = await adapter.handleCommand(
+        cmd("comm.list", { channel: "all", older: true, beforeMs: 1720000005000, limit: 50 }),
+      );
+      expect(ok(r)).toBe(true);
+      if (!ok(r)) return;
+      const cr = r.result as {
+        items: CommMessage[];
+        complete: boolean;
+        oldestTimestampMs?: number;
+        hasMoreOlder?: boolean;
+      };
+      expect(idleReset).toHaveBeenCalledTimes(1);
+      expect(requestChannel).toHaveBeenCalledWith("all", true);
+      expect(cr.hasMoreOlder).toBe(true);
+      expect(cr.oldestTimestampMs).toBe(1720000001000);
+      expect(cr.items.map((m) => m.guid)).toEqual(["msg-old"]);
+    });
+
+    it("passes getOlderMsgs=false when refresh=true without older", async () => {
+      const hooks = new Map<string, Set<(...args: unknown[]) => void>>();
+      fw.addHook.mockImplementation((event: string, fn: (...args: unknown[]) => void) => {
+        const set = hooks.get(event) ?? new Set();
+        set.add(fn);
+        hooks.set(event, set);
+      });
+      fw.removeHook.mockImplementation((event: string, fn: (...args: unknown[]) => void) => {
+        hooks.get(event)?.delete(fn);
+      });
+      const requestChannel = vi.fn((_channel: string, getOlder: boolean) => {
+        expect(getOlder).toBe(false);
+        for (const fn of [...(hooks.get("commDataAvailable") ?? [])]) {
+          fn({ channel: "all" });
+        }
+      });
+      fw.IITC = {
+        search: { doSearch: vi.fn(), lastSearch: null },
+        comm: { _channelsData: { all: { guids: [], data: {} } }, requestChannel },
+      };
+      const r = await adapter.handleCommand(cmd("comm.list", { channel: "all", refresh: true }));
+      expect(ok(r)).toBe(true);
+      expect(requestChannel).toHaveBeenCalledWith("all", false);
+    });
   });
 
   // ─── comm.send ─────────────────────────────────────

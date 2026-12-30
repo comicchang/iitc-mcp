@@ -145,7 +145,7 @@ const TOOL_SPECS: readonly BridgeToolSpec[] = [
   {
     name: "iitc_list_comm",
     method: "comm.list",
-    description: "List COMM (communication) messages from a channel. Optionally refreshes from Intel before reading.",
+    description: "List COMM (communication) messages from a channel. Set refresh=true for newer messages or older=true (optionally paired with beforeMs) to page backwards through historical COMM logs.",
     inputSchema: CommListInputSchema,
     outputSchema: CommListOutputSchema,
     annotations: READ_ONLY_ANNOTATIONS,
@@ -291,7 +291,7 @@ export class MCPServerBridge {
     this.readOnly = opts.readOnly ?? false;
     this.mcpServer = new McpServer({
       name: "iitc-mcp",
-      version: "1.2.4",
+      version: "1.2.5",
     });
 
     this.registerTools();

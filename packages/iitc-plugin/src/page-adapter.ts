@@ -52,8 +52,10 @@ interface IITCComm {
   _channelsData: Record<string, {
     guids: string[];
     data: Record<string, unknown[]>;
+    oldestTimestamp?: number;
+    oldestGUID?: string;
   }>;
-  requestChannel(channel: string, isPublic: boolean): void;
+  requestChannel(channel: string, getOlderMsgs: boolean, isRetry?: boolean): void;
 }
 
 interface PlayerTrackerEntry {
@@ -86,6 +88,10 @@ interface WindowWithIITC extends Window {
   IITC?: {
     comm: IITCComm;
     search: IITCSearch;
+    idle?: {
+      isIdle?: () => boolean;
+      reset?: () => void;
+    };
   };
   mapDataRequest?: { activeRequestCount?: number; status?: string };
   plugin?: {
@@ -151,7 +157,7 @@ export class PageAdapter {
       case "portal.get_details": return this.getPortalDetails(w, command.params as { guid: string });
       case "portal.select": return this.selectPortal(w, command.params as { guid: string });
       case "search.query": return this.searchQuery(w, command.params as { term: string });
-      case "comm.list": return this.commList(w, command.params as { channel: string; limit?: number; beforeMs?: number; refresh?: boolean });
+      case "comm.list": return this.commList(w, command.params as { channel: string; limit?: number; beforeMs?: number; refresh?: boolean; older?: boolean });
       case "comm.send": return this.commSend(w, command.params as { channel: string; message: string });
       case "redeem.submit": return this.redeemSubmit(w, command.params as { passcode: string });
       default: throw makeError("INVALID_ARGUMENT", `Unknown method: ${command.method}`);
@@ -667,16 +673,31 @@ export class PageAdapter {
 
   private async commList(
     w: WindowWithIITC,
-    input: { channel: string; limit?: number; beforeMs?: number; refresh?: boolean },
-  ): Promise<{ items: CommMessage[]; complete: boolean }> {
+    input: { channel: string; limit?: number; beforeMs?: number; refresh?: boolean; older?: boolean },
+  ): Promise<{ items: CommMessage[]; complete: boolean; oldestTimestampMs?: number; hasMoreOlder?: boolean }> {
     const comm = w.IITC?.comm;
     if (!comm) {
       throw makeError("UPSTREAM_ERROR", "IITC comm is not available — ensure the Intel page has fully loaded");
     }
 
-    if (input.refresh) {
+    const wantOlder = Boolean(input.older);
+    const prevChannel = comm._channelsData[input.channel];
+    const prevOldestGuid = prevChannel?.oldestGUID;
+    const prevCount = prevChannel?.guids?.length ?? 0;
+
+    if (wantOlder || input.refresh) {
+      w.IITC?.idle?.reset?.();
       const { promise, resolve, reject } = Promise.withResolvers<void>();
-      const handler = (_data: unknown): void => {
+      const handler = (data: unknown): void => {
+        if (
+          data &&
+          typeof data === "object" &&
+          "channel" in data &&
+          typeof (data as { channel?: unknown }).channel === "string" &&
+          (data as { channel: string }).channel !== input.channel
+        ) {
+          return;
+        }
         w.removeHook("commDataAvailable", handler);
         clearTimeout(timer);
         resolve();
@@ -684,17 +705,24 @@ export class PageAdapter {
       w.addHook("commDataAvailable", handler);
       const timer = setTimeout(() => {
         w.removeHook("commDataAvailable", handler);
+        if (wantOlder) {
+          // IITC _handleChannel returns early without firing commDataAvailable when no older msgs exist.
+          resolve();
+          return;
+        }
         reject(makeError("TIMEOUT", "COMM refresh timed out after 10s — the Intel server may be slow or unresponsive"));
       }, 10000);
-      comm.requestChannel(input.channel, false);
+      comm.requestChannel(input.channel, wantOlder);
       await promise;
     }
 
     const channelData = comm._channelsData[input.channel];
-    if (!channelData) return { items: [], complete: true };
+    if (!channelData) {
+      return wantOlder ? { items: [], complete: true, hasMoreOlder: false } : { items: [], complete: true };
+    }
 
     const guids = channelData.guids ?? [];
-    const limit = Math.min(input.limit ?? 50, 200);
+    const limit = Math.min(input.limit ?? 50, 500);
     const items: CommMessage[] = [];
 
     for (let i = guids.length - 1; i >= 0 && items.length < limit; i--) {
@@ -711,7 +739,26 @@ export class PageAdapter {
       if (parsed) items.push(parsed);
     }
 
-    return { items, complete: true };
+    let oldestTimestampMs = typeof channelData.oldestTimestamp === "number" && channelData.oldestTimestamp > 0
+      ? channelData.oldestTimestamp
+      : undefined;
+    if (oldestTimestampMs === undefined && items.length > 0) {
+      oldestTimestampMs = items.reduce((min, it) => Math.min(min, it.timestampMs), items[0].timestampMs);
+    }
+
+    const result: { items: CommMessage[]; complete: boolean; oldestTimestampMs?: number; hasMoreOlder?: boolean } = {
+      items,
+      complete: true,
+    };
+    if (oldestTimestampMs !== undefined) {
+      result.oldestTimestampMs = oldestTimestampMs;
+    }
+    if (wantOlder) {
+      const afterOldestGuid = channelData.oldestGUID;
+      const afterCount = guids.length;
+      result.hasMoreOlder = (afterOldestGuid !== undefined && afterOldestGuid !== prevOldestGuid) || afterCount > prevCount;
+    }
+    return result;
   }
 
   // ─── comm.send ─────────────────────────────────────────
