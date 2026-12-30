@@ -85,6 +85,11 @@ interface WindowWithIITC extends Window {
   PLAYER?: Record<string, unknown>;
   setupPlayerStat?(): void;
   script_info?: { script?: { version?: string } };
+  idleTime?: number;
+  _idleTimeLimit?: number;
+  MAX_IDLE_TIME?: number;
+  isIdle?(): boolean;
+  idleReset?(): void;
   IITC?: {
     comm: IITCComm;
     search: IITCSearch;
@@ -193,11 +198,15 @@ export class PageAdapter {
     }
     const current = map.getCenter();
     const currentZoom = map.getZoom();
-    if (current.lat === input.lat && current.lng === input.lng && currentZoom === targetZoom) {
+    if (
+      Math.abs(current.lat - input.lat) <= 1e-5 &&
+      Math.abs(current.lng - input.lng) <= 1e-5 &&
+      currentZoom === targetZoom
+    ) {
       return input.waitForData ? this.waitForMapData(w) : this.getMapState(w);
     }
     const state = await this.waitForMoveEnd(w, () => {
-      map.setView([input.lat, input.lng], targetZoom);
+      map.setView([input.lat, input.lng], targetZoom, { animate: false });
     }).catch((err: unknown) => {
       if (isBridgeError(err) && err.code === "TIMEOUT") {
         throw makeError("TIMEOUT", `map.setView timed out after 5s — target: lat=${input.lat}, lng=${input.lng}, zoom=${targetZoom}`);
@@ -218,7 +227,7 @@ export class PageAdapter {
       throw makeError("INVALID_ARGUMENT", "west must be <= east");
     }
     const state = await this.waitForMoveEnd(w, () => {
-      map.fitBounds([[input.south, input.west], [input.north, input.east]]);
+      map.fitBounds([[input.south, input.west], [input.north, input.east]], { animate: false });
     }).catch((err: unknown) => {
       if (isBridgeError(err) && err.code === "TIMEOUT") {
         throw makeError("TIMEOUT", `map.fitBounds timed out after 5s — target: south=${input.south}, west=${input.west}, north=${input.north}, east=${input.east}`);
@@ -267,7 +276,7 @@ export class PageAdapter {
 
     const map = w.map;
     await this.waitForMoveEnd(w, () => {
-      map.fitBounds([[south, west], [north, east]]);
+      map.fitBounds([[south, west], [north, east]], { animate: false });
     }).catch((err: unknown) => {
       if (isBridgeError(err) && err.code === "TIMEOUT") {
         throw makeError("TIMEOUT", `map.fitBounds timed out for "${term}"`);
@@ -686,6 +695,13 @@ export class PageAdapter {
     const prevCount = prevChannel?.guids?.length ?? 0;
 
     if (wantOlder || input.refresh) {
+      if (typeof w.idleTime === "number") {
+        w.idleTime = 0;
+      }
+      if (typeof w._idleTimeLimit === "number" || typeof w.MAX_IDLE_TIME === "number") {
+        w._idleTimeLimit =
+          typeof w.MAX_IDLE_TIME === "number" && w.MAX_IDLE_TIME > 0 ? w.MAX_IDLE_TIME : 900;
+      }
       w.IITC?.idle?.reset?.();
       const { promise, resolve, reject } = Promise.withResolvers<void>();
       const handler = (data: unknown): void => {

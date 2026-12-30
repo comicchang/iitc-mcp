@@ -24,8 +24,8 @@ export interface LeafletMap {
   getMinZoom(): number;
   getMaxZoom(): number;
   getBounds(): LeafletBounds;
-  setView(center: [number, number], zoom?: number): void;
-  fitBounds(bounds: [[number, number], [number, number]]): void;
+  setView(center: [number, number], zoom?: number, options?: { animate?: boolean }): void;
+  fitBounds(bounds: [[number, number], [number, number]], options?: { animate?: boolean }): void;
   on(event: string, handler: () => void): void;
   off(event: string, handler: () => void): void;
 }

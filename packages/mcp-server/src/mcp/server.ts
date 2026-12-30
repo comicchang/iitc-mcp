@@ -291,7 +291,7 @@ export class MCPServerBridge {
     this.readOnly = opts.readOnly ?? false;
     this.mcpServer = new McpServer({
       name: "iitc-mcp",
-      version: "1.2.5",
+      version: "1.2.6",
     });
 
     this.registerTools();

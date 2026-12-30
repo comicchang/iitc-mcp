@@ -188,7 +188,7 @@ describe("PageAdapter", () => {
       fw.map._triggerMoveEnd();
       const r = await p;
       expect(ok(r)).toBe(true);
-      expect(fw.map.setView).toHaveBeenCalledWith([48.8566, 2.3522], 12);
+      expect(fw.map.setView).toHaveBeenCalledWith([48.8566, 2.3522], 12, { animate: false });
     });
 
     it("returns immediately if center+zoom match", async () => {
@@ -745,6 +745,37 @@ describe("PageAdapter", () => {
       const r = await adapter.handleCommand(cmd("comm.list", { channel: "all", refresh: true }));
       expect(ok(r)).toBe(true);
       expect(requestChannel).toHaveBeenCalledWith("all", false);
+    });
+
+    it("clears top-level IITC-CE window.idleTime and _idleTimeLimit when IITC.idle is absent", async () => {
+      const hooks = new Map<string, Set<(...args: unknown[]) => void>>();
+      fw.addHook.mockImplementation((event: string, fn: (...args: unknown[]) => void) => {
+        const set = hooks.get(event) ?? new Set();
+        set.add(fn);
+        hooks.set(event, set);
+      });
+      fw.removeHook.mockImplementation((event: string, fn: (...args: unknown[]) => void) => {
+        hooks.get(event)?.delete(fn);
+      });
+      const win = fw as Record<string, unknown>;
+      win.idleTime = 120;
+      win._idleTimeLimit = 60;
+      win.MAX_IDLE_TIME = 900;
+      const requestChannel = vi.fn((_channel: string, getOlder: boolean) => {
+        expect(getOlder).toBe(true);
+        expect(win.idleTime).toBe(0);
+        expect(win._idleTimeLimit).toBe(900);
+        for (const fn of [...(hooks.get("commDataAvailable") ?? [])]) {
+          fn({ channel: "all" });
+        }
+      });
+      fw.IITC = {
+        search: { doSearch: vi.fn(), lastSearch: null },
+        comm: { _channelsData: { all: { guids: [], data: {} } }, requestChannel },
+      };
+      const r = await adapter.handleCommand(cmd("comm.list", { channel: "all", older: true, refresh: true }));
+      expect(ok(r)).toBe(true);
+      expect(requestChannel).toHaveBeenCalledWith("all", true);
     });
   });
 
